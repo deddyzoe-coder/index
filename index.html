@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Innoquest Indonesia Lab Network</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%); min-height: 100vh; padding: 15px; }
+        .container { max-width: 1600px; margin: 0 auto; }
+        .header { text-align: center; margin-bottom: 16px; color: white; }
+        .header h1 { font-size: 26px; font-weight: 700; margin-bottom: 4px; background: linear-gradient(90deg, #00d4ff, #7b2cbf); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .header p { color: #a0a0a0; font-size: 13px; }
+        .header .sync-status { display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.1); padding: 4px 12px; border-radius: 20px; font-size: 11px; margin-top: 8px; }
+        .header .sync-status.connected { color: #2ecc71; }
+        .header .sync-status.offline { color: #f39c12; }
+        .header .sync-dot { width: 8px; height: 8px; border-radius: 50%; animation: pulse 2s infinite; }
+        .header .sync-dot.connected { background: #2ecc71; }
+        .header .sync-dot.offline { background: #f39c12; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        
+        .main-content { display: grid; grid-template-columns: 1fr 380px; gap: 16px; margin-bottom: 16px; }
+        .map-container { background: white; border-radius: 16px; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.3); }
+        #map { height: 600px; width: 100%; }
+        .map-controls { padding: 12px 16px; background: #f8f9fa; border-top: 1px solid #e9ecef; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+        .filter-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+        .filter-btn { padding: 6px 14px; border: none; border-radius: 20px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.3s; }
+        .filter-btn.all { background: linear-gradient(135deg, #667eea, #764ba2); color: white; }
+        .filter-btn.active-filter { background: linear-gradient(135deg, #3498db, #2980b9); color: white; }
+        .filter-btn.potential-filter { background: linear-gradient(135deg, #f39c12, #e67e22); color: white; }
+        .filter-btn:hover { transform: scale(1.05); }
+        .action-buttons { display: flex; gap: 8px; }
+        .action-btn { padding: 6px 14px; border: none; border-radius: 20px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.3s; display: flex; align-items: center; gap: 4px; }
+        .action-btn.add { background: linear-gradient(135deg, #27ae60, #2ecc71); color: white; }
+        .action-btn.refresh { background: linear-gradient(135deg, #3498db, #2980b9); color: white; }
+        .action-btn.setup { background: linear-gradient(135deg, #9b59b6, #8e44ad); color: white; }
+        .action-btn:hover { transform: scale(1.05); box-shadow: 0 4px 12px rgba(0,0,0,0.2); }
+        .last-updated { font-size: 9px; color: #6c757d; }
+        
+        .sidebar { display: flex; flex-direction: column; gap: 12px; }
+        .summary-card { background: white; border-radius: 12px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,0.15); }
+        .summary-card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 2px solid #f0f0f0; }
+        .summary-card-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: #1a1a2e; }
+        .summary-card-title .icon { font-size: 18px; }
+        .summary-card-badge { padding: 3px 10px; border-radius: 15px; font-size: 10px; font-weight: 600; color: white; }
+        .summary-card-badge.active { background: linear-gradient(135deg, #3498db, #2980b9); }
+        .summary-card-badge.pipeline { background: linear-gradient(135deg, #f39c12, #e67e22); }
+        
+        .pipeline-stats-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 10px; }
+        .pipeline-stat-box { background: #f8f9fa; border-radius: 8px; padding: 8px 4px; text-align: center; }
+        .pipeline-stat-value { font-size: 16px; font-weight: 700; color: #1a1a2e; }
+        .pipeline-stat-label { font-size: 8px; color: #6c757d; margin-top: 2px; text-transform: uppercase; }
+        .pipeline-stat-box.total .pipeline-stat-value { background: linear-gradient(90deg, #667eea, #764ba2); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .pipeline-stat-box.avg .pipeline-stat-value { background: linear-gradient(90deg, #f39c12, #e67e22); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .pipeline-stat-box.complete .pipeline-stat-value { color: #27ae60; }
+        .pipeline-stat-box.progress .pipeline-stat-value { color: #f39c12; }
+        .pipeline-stat-box.early .pipeline-stat-value { color: #e74c3c; }
+        
+        .pipeline-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; max-height: 400px; overflow-y: auto; }
+        .pipeline-item { display: flex; flex-direction: column; gap: 4px; padding: 8px; background: #f8f9fa; border-radius: 8px; cursor: pointer; transition: all 0.2s; font-size: 10px; }
+        .pipeline-item:hover { background: #e9ecef; transform: scale(1.02); }
+        .pipeline-item-name { color: #495057; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .pipeline-item-row { display: flex; align-items: center; gap: 6px; }
+        .pipeline-item-bar-container { flex: 1; height: 6px; background: #e9ecef; border-radius: 3px; overflow: hidden; }
+        .pipeline-item-bar { height: 100%; border-radius: 3px; }
+        .pipeline-item-bar.low { background: #e74c3c; }
+        .pipeline-item-bar.medium { background: #f39c12; }
+        .pipeline-item-bar.high { background: #27ae60; }
+        .pipeline-item-bar.complete { background: #3498db; }
+        .pipeline-item-percent { font-weight: 700; min-width: 28px; text-align: right; }
+        
+        .bottom-section { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+        .revenue-header { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+        .revenue-total-box { border-radius: 10px; padding: 12px; text-align: center; color: white; }
+        .revenue-total-box.idr { background: linear-gradient(135deg, #e74c3c, #c0392b); }
+        .revenue-total-box.sgd { background: linear-gradient(135deg, #3498db, #2980b9); }
+        .revenue-total-box.pipeline-idr { background: linear-gradient(135deg, #f39c12, #d68910); }
+        .revenue-total-box.pipeline-sgd { background: linear-gradient(135deg, #9b59b6, #8e44ad); }
+        .revenue-total-label { font-size: 9px; opacity: 0.9; }
+        .revenue-total-value { font-size: 18px; font-weight: 700; }
+        .revenue-breakdown { max-height: 200px; overflow-y: auto; }
+        .revenue-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: #f8f9fa; border-radius: 6px; margin-bottom: 4px; font-size: 11px; cursor: pointer; transition: all 0.2s; }
+        .revenue-item:hover { background: #e9ecef; transform: translateX(4px); }
+        .revenue-item-name { color: #495057; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: 8px; }
+        .revenue-item-values { display: flex; gap: 8px; font-weight: 600; font-size: 10px; }
+        .revenue-item-idr { color: #e74c3c; }
+        .revenue-item-sgd { color: #3498db; }
+        .revenue-item-idr.pipeline { color: #f39c12; }
+        .revenue-item-sgd.pipeline { color: #9b59b6; }
+        
+        .legend-section { background: white; border-radius: 12px; padding: 16px; box-shadow: 0 8px 30px rgba(0,0,0,0.15); }
+        .legend-header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 2px solid #e9ecef; }
+        .legend-header h3 { font-size: 13px; font-weight: 700; color: #1a1a2e; }
+        .legend-badge { padding: 3px 10px; border-radius: 15px; font-size: 10px; font-weight: 600; color: white; }
+        .legend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+        .legend-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: #f8f9fa; border-radius: 10px; transition: all 0.2s; border-left: 3px solid transparent; }
+        .legend-item:hover { background: #e9ecef; transform: translateY(-2px); }
+        .legend-item.active-site { border-left-color: #3498db; }
+        .legend-item.potential-site { border-left-color: #f39c12; }
+        .legend-top-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+        .legend-marker { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-weight: 700; font-size: 9px; flex-shrink: 0; }
+        .legend-text { flex: 1; min-width: 0; }
+        .legend-title { font-weight: 600; font-size: 11px; color: #1a1a2e; }
+        .legend-subtitle { font-size: 9px; color: #6c757d; }
+        .legend-revenue { font-size: 9px; color: #27ae60; font-weight: 600; }
+        .legend-buttons { display: flex; gap: 3px; }
+        .core-lab { background: linear-gradient(135deg, #e74c3c, #c0392b); }
+        .hospital { background: linear-gradient(135deg, #3498db, #2980b9); }
+        .clinic { background: linear-gradient(135deg, #2ecc71, #27ae60); }
+        .potential { background: linear-gradient(135deg, #f39c12, #e67e22); }
+        
+        .progress-section { background: white; border-radius: 6px; padding: 8px; }
+        .progress-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+        .progress-label { font-size: 9px; color: #6c757d; font-weight: 600; }
+        .progress-percentage { font-size: 11px; font-weight: 700; color: #1a1a2e; }
+        .progress-bar-container { height: 6px; background: #e9ecef; border-radius: 3px; overflow: hidden; margin-bottom: 6px; }
+        .progress-bar { height: 100%; border-radius: 3px; transition: width 0.5s ease; }
+        .progress-bar.low { background: linear-gradient(90deg, #e74c3c, #c0392b); }
+        .progress-bar.medium { background: linear-gradient(90deg, #f39c12, #e67e22); }
+        .progress-bar.high { background: linear-gradient(90deg, #27ae60, #2ecc71); }
+        .progress-bar.complete { background: linear-gradient(90deg, #3498db, #2980b9); }
+        .status-note { font-size: 9px; color: #495057; background: #f8f9fa; padding: 6px 8px; border-radius: 4px; }
+        .status-note.empty { color: #adb5bd; font-style: italic; }
+        
+        .edit-controls { display: none; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #dee2e6; }
+        .edit-controls.show { display: flex; }
+        .edit-row { display: flex; align-items: center; gap: 6px; }
+        .edit-label { font-size: 9px; color: #6c757d; min-width: 50px; }
+        .edit-input { flex: 1; padding: 5px 8px; border: 1px solid #dee2e6; border-radius: 4px; font-size: 10px; outline: none; }
+        .edit-input:focus { border-color: #3498db; }
+        .edit-textarea { flex: 1; padding: 5px 8px; border: 1px solid #dee2e6; border-radius: 4px; font-size: 10px; outline: none; resize: vertical; min-height: 40px; font-family: inherit; }
+        .edit-btn { padding: 4px 10px; border: none; border-radius: 4px; font-size: 9px; font-weight: 600; cursor: pointer; }
+        .edit-btn.save { background: #27ae60; color: white; }
+        .edit-btn.cancel { background: #e9ecef; color: #495057; }
+        .edit-btn.delete { background: #e74c3c; color: white; }
+        .edit-btn:hover { transform: scale(1.05); }
+        .edit-toggle-btn { padding: 3px 6px; border: none; border-radius: 3px; font-size: 8px; cursor: pointer; background: #e9ecef; color: #495057; }
+        .edit-toggle-btn:hover { background: #3498db; color: white; }
+        .status-toggle-btn { padding: 3px 6px; border: none; border-radius: 3px; font-size: 8px; cursor: pointer; }
+        .status-toggle-btn.to-active { background: linear-gradient(135deg, #3498db, #2980b9); color: white; }
+        .status-toggle-btn.to-pipeline { background: linear-gradient(135deg, #f39c12, #e67e22); color: white; }
+        
+        .section-divider { margin: 12px 0; border-top: 2px dashed #dee2e6; }
+        .exchange-note { text-align: center; font-size: 9px; color: #95a5a6; padding: 8px; background: #f8f9fa; border-radius: 6px; margin-top: 10px; }
+        
+        .leaflet-popup-content-wrapper { border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.15); padding: 0; }
+        .leaflet-popup-content { margin: 0; min-width: 240px; }
+        .popup-content { padding: 14px; }
+        .popup-content h3 { font-size: 14px; color: #1a1a2e; margin-bottom: 6px; font-weight: 700; }
+        .popup-content .location { font-size: 11px; color: #6c757d; margin-bottom: 10px; }
+        .popup-badge { display: inline-block; padding: 3px 10px; border-radius: 15px; font-size: 9px; font-weight: 600; color: white; margin-bottom: 10px; }
+        .popup-revenue-section { background: #f8f9fa; border-radius: 8px; padding: 10px; margin-top: 8px; }
+        .popup-revenue-title { font-size: 9px; color: #6c757d; margin-bottom: 6px; font-weight: 600; }
+        .popup-revenue-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px; }
+        .popup-revenue-row:first-of-type { border-bottom: 1px dashed #dee2e6; }
+        .popup-currency-value { font-weight: 700; }
+        .popup-currency-value.idr { color: #e74c3c; }
+        .popup-currency-value.sgd { color: #3498db; }
+        .popup-progress-section { background: #fff3cd; border-radius: 8px; padding: 10px; margin-top: 8px; }
+        .popup-status-note { background: white; border-radius: 6px; padding: 8px; margin-top: 8px; font-size: 10px; color: #495057; border-left: 3px solid #f39c12; }
+        .popup-status-note.empty { color: #adb5bd; font-style: italic; border-left-color: #dee2e6; }
+        
+        .toast { position: fixed; bottom: 20px; right: 20px; background: #27ae60; color: white; padding: 12px 20px; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.3); font-size: 12px; display: none; z-index: 10000; }
+        .toast.show { display: block; }
+        .toast.error { background: #e74c3c; }
+        .toast.warning { background: #f39c12; }
+        
+        .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: none; justify-content: center; align-items: center; z-index: 10001; padding: 20px; }
+        .modal-overlay.show { display: flex; }
+        .modal-content { background: white; border-radius: 12px; padding: 20px; max-width: 550px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.3); }
+        .modal-title { font-size: 16px; font-weight: 700; color: #1a1a2e; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+        .modal-form { display: flex; flex-direction: column; gap: 10px; }
+        .form-group { display: flex; flex-direction: column; gap: 3px; }
+        .form-group label { font-size: 10px; font-weight: 600; color: #6c757d; }
+        .form-group input, .form-group select, .form-group textarea { padding: 8px 10px; border: 1px solid #dee2e6; border-radius: 6px; font-size: 12px; outline: none; }
+        .form-group input:focus, .form-group select:focus { border-color: #3498db; }
+        .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .modal-buttons { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; padding-top: 14px; border-top: 1px solid #e9ecef; }
+        .modal-btn { padding: 8px 20px; border: none; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; }
+        .modal-btn.confirm { background: linear-gradient(135deg, #27ae60, #2ecc71); color: white; }
+        .modal-btn.cancel { background: #e9ecef; color: #495057; }
+        .modal-btn:hover { transform: scale(1.05); }
+        .status-toggle-group { display: flex; gap: 8px; }
+        .status-toggle-option { flex: 1; padding: 8px; border: 2px solid #e9ecef; border-radius: 6px; text-align: center; cursor: pointer; font-size: 11px; font-weight: 600; }
+        .status-toggle-option.selected.active { border-color: #3498db; background: #ebf5fb; color: #3498db; }
+        .status-toggle-option.selected.pipeline { border-color: #f39c12; background: #fef9e7; color: #f39c12; }
+        .click-map-hint { background: #fff3cd; padding: 8px; border-radius: 6px; font-size: 10px; color: #856404; text-align: center; margin-top: 6px; }
+        
+        .setup-step { background: #f8f9fa; padding: 12px; border-radius: 8px; margin-bottom: 10px; }
+        .setup-step-number { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; background: #3498db; color: white; border-radius: 50%; font-size: 12px; font-weight: 700; margin-right: 8px; }
+        .setup-step p { font-size: 12px; color: #495057; margin-top: 6px; line-height: 1.5; }
+        .setup-code { background: #1a1a2e; color: #2ecc71; padding: 10px; border-radius: 6px; font-family: monospace; font-size: 11px; margin-top: 8px; word-break: break-all; }
+        .setup-note { background: #e8f4fd; padding: 10px; border-radius: 6px; border-left: 3px solid #3498db; font-size: 11px; color: #2980b9; margin-top: 10px; }
+        
+        .loading-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(26, 26, 46, 0.95); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 10002; }
+        .loading-overlay.hidden { display: none; }
+        .loading-spinner { width: 50px; height: 50px; border: 4px solid rgba(255,255,255,0.1); border-top-color: #3498db; border-radius: 50%; animation: spin 1s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .loading-text { color: white; margin-top: 16px; font-size: 14px; }
+        
+        .pipeline-grid::-webkit-scrollbar, .revenue-breakdown::-webkit-scrollbar { width: 4px; }
+        .pipeline-grid::-webkit-scrollbar-track, .revenue-breakdown::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 2px; }
+        .pipeline-grid::-webkit-scrollbar-thumb, .revenue-breakdown::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 2px; }
+        
+        @media (max-width: 1200px) { .main-content { grid-template-columns: 1fr; } .sidebar { order: 2; } #map { height: 500px; } }
+        @media (max-width: 768px) { .bottom-section { grid-template-columns: 1fr; } .pipeline-stats-grid { grid-template-columns: repeat(3, 1fr); } }
+    </style>
+</head>
+<body>
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">Loading data from Google Sheets...</div>
+    </div>
+
+    <div class="container">
+        <div class="header">
+            <h1>🔬 Innoquest Indonesia Lab Network</h1>
+            <p>Strategic Laboratory Locations & Pipeline Status Tracker</p>
+            <div class="sync-status" id="syncStatus">
+                <span class="sync-dot" id="syncDot"></span>
+                <span id="syncText">Checking connection...</span>
+            </div>
+        </div>
+        
+        <div class="main-content">
+            <div class="map-container">
+                <div id="map"></div>
+                <div class="map-controls">
+                    <div class="filter-buttons">
+                        <button class="filter-btn all" onclick="showAll()">🗺️ All (<span id="totalCount">0</span>)</button>
+                        <button class="filter-btn active-filter" onclick="showActive()">✅ Active (<span id="activeCount">0</span>)</button>
+                        <button class="filter-btn potential-filter" onclick="showPotential()">🚀 Pipeline (<span id="pipelineCount">0</span>)</button>
+                    </div>
+                    <div class="action-buttons">
+                        <button class="action-btn refresh" onclick="refreshData()">🔄 Refresh</button>
+                        <button class="action-btn add" onclick="openAddSiteModal()">➕ Add</button>
+                        <button class="action-btn setup" onclick="openSetupModal()">⚙️ Setup</button>
+                    </div>
+                    <div class="last-updated" id="lastUpdated"></div>
+                </div>
+            </div>
+            
+            <div class="sidebar">
+                <div class="summary-card">
+                    <div class="summary-card-header">
+                        <div class="summary-card-title"><span class="icon">📊</span>Pipeline Progress</div>
+                        <span class="summary-card-badge pipeline" id="pipelineCountBadge">0</span>
+                    </div>
+                    <div class="pipeline-stats-grid">
+                        <div class="pipeline-stat-box total"><div class="pipeline-stat-value" id="totalPipelineProgress">0%</div><div class="pipeline-stat-label">Total</div></div>
+                        <div class="pipeline-stat-box avg"><div class="pipeline-stat-value" id="avgPipeline">0%</div><div class="pipeline-stat-label">Avg</div></div>
+                        <div class="pipeline-stat-box complete"><div class="pipeline-stat-value" id="completePipeline">0</div><div class="pipeline-stat-label">Done</div></div>
+                        <div class="pipeline-stat-box progress"><div class="pipeline-stat-value" id="progressPipeline">0</div><div class="pipeline-stat-label">WIP</div></div>
+                        <div class="pipeline-stat-box early"><div class="pipeline-stat-value" id="earlyPipeline">0</div><div class="pipeline-stat-label">Early</div></div>
+                    </div>
+                    <div class="pipeline-grid" id="pipelineBreakdown"></div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="bottom-section">
+            <div class="summary-card">
+                <div class="summary-card-header">
+                    <div class="summary-card-title"><span class="icon">💰</span>Active Revenue</div>
+                    <span class="summary-card-badge active" id="activeRevenueBadge">0</span>
+                </div>
+                <div class="revenue-header">
+                    <div class="revenue-total-box idr"><div class="revenue-total-label">IDR/Month</div><div class="revenue-total-value" id="totalIDR">Rp 0</div></div>
+                    <div class="revenue-total-box sgd"><div class="revenue-total-label">SGD/Month</div><div class="revenue-total-value" id="totalSGD">S$ 0</div></div>
+                </div>
+                <div class="revenue-breakdown" id="revenueBreakdown"></div>
+            </div>
+            
+            <div class="summary-card">
+                <div class="summary-card-header">
+                    <div class="summary-card-title"><span class="icon">🚀</span>Pipeline Potential</div>
+                    <span class="summary-card-badge pipeline" id="pipelineRevenueBadge">0</span>
+                </div>
+                <div class="revenue-header">
+                    <div class="revenue-total-box pipeline-idr"><div class="revenue-total-label">IDR/Month</div><div class="revenue-total-value" id="totalPipelineIDR">Rp 0</div></div>
+                    <div class="revenue-total-box pipeline-sgd"><div class="revenue-total-label">SGD/Month</div><div class="revenue-total-value" id="totalPipelineSGD">S$ 0</div></div>
+                </div>
+                <div class="revenue-breakdown" id="pipelineRevenueBreakdown"></div>
+            </div>
+        </div>
+        
+        <div class="legend-section">
+            <div class="legend-header">
+                <span class="legend-badge" style="background: linear-gradient(135deg, #3498db, #2980b9);">ACTIVE</span>
+                <h3>Active Sites (<span id="activeLegendCount">0</span>)</h3>
+            </div>
+            <div class="legend-grid" id="active-legend"></div>
+            
+            <div class="section-divider"></div>
+            
+            <div class="legend-header">
+                <span class="legend-badge" style="background: linear-gradient(135deg, #f39c12, #e67e22);">PIPELINE</span>
+                <h3>Pipeline (<span id="pipelineLegendCount">0</span>)</h3>
+            </div>
+            <div class="legend-grid" id="pipeline-legend"></div>
+            
+            <div class="exchange-note">💱 1 SGD = 12,000 IDR | 🔄 Data synced with Google Sheets | Click "Refresh" to get latest data</div>
+        </div>
+    </div>
+    
+    <div class="toast" id="toast"></div>
+    
+    <!-- Setup Modal -->
+    <div class="modal-overlay" id="setupModal">
+        <div class="modal-content">
+            <div class="modal-title">⚙️ Google Sheets Setup</div>
+            
+            <div class="setup-step">
+                <span class="setup-step-number">1</span><strong>Buat Google Sheet</strong>
+                <p>Buat spreadsheet baru di Google Sheets dengan kolom:<br>
+                <code>ID, Name, Address, Type, Status, Revenue, Progress, Notes, Latitude, Longitude</code></p>
+            </div>
+            
+            <div class="setup-step">
+                <span class="setup-step-number">2</span><strong>Publish to Web</strong>
+                <p>File → Share → Publish to web → Pilih "Comma-separated values (.csv)" → Publish</p>
+            </div>
+            
+            <div class="setup-step">
+                <span class="setup-step-number">3</span><strong>Copy Link & Paste</strong>
+                <p>Copy link yang muncul dan paste di bawah ini:</p>
+                <input type="text" id="sheetUrlInput" placeholder="https://docs.google.com/spreadsheets/d/e/2PACX-.../pub?output=csv" style="width:100%;padding:10px;border:1px solid #dee2e6;border-radius:6px;margin-top:8px;font-size:11px;">
+            </div>
+            
+            <div class="setup-note">
+                <strong>💡 Tips:</strong> Setelah setup, siapapun yang memiliki link halaman ini akan melihat data yang sama. Edit data di Google Sheets, lalu klik "Refresh" di halaman ini untuk update.
+            </div>
+            
+            <div class="form-group" style="margin-top:12px;">
+                <label>Current Sheet URL:</label>
+                <div class="setup-code" id="currentSheetUrl">Not configured</div>
+            </div>
+            
+            <div class="modal-buttons">
+                <button class="modal-btn cancel" onclick="closeSetupModal()">Tutup</button>
+                <button class="modal-btn" style="background:#e74c3c;color:white;" onclick="clearSheetUrl()">Reset</button>
+                <button class="modal-btn confirm" onclick="saveSheetUrl()">💾 Simpan</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Add Site Modal -->
+    <div class="modal-overlay" id="addSiteModal">
+        <div class="modal-content">
+            <div class="modal-title">➕ Add New Site</div>
+            <div class="modal-form">
+                <div class="form-group"><label>Site Name *</label><input type="text" id="newSiteName" placeholder="e.g., RS Hermina Bekasi"></div>
+                <div class="form-group"><label>Address *</label><input type="text" id="newSiteAddress" placeholder="e.g., Bekasi, West Java"></div>
+                <div class="form-row">
+                    <div class="form-group"><label>Type</label><select id="newSiteType"><option value="Hospital Partnership">Hospital</option><option value="Clinic Partnership">Clinic</option><option value="Core Laboratory">Core Lab</option><option value="Pipeline - Hospital">Pipeline Hospital</option><option value="Pipeline - Clinic">Pipeline Clinic</option></select></div>
+                    <div class="form-group"><label>Revenue (Mio IDR)</label><input type="number" id="newSiteRevenue" placeholder="150"></div>
+                </div>
+                <div class="form-group"><label>Status *</label><div class="status-toggle-group"><div class="status-toggle-option active selected" id="statusActive" onclick="selectStatus('active')">✅ Active</div><div class="status-toggle-option pipeline" id="statusPipeline" onclick="selectStatus('pipeline')">🚀 Pipeline</div></div></div>
+                <div class="form-row">
+                    <div class="form-group"><label>Latitude</label><input type="number" step="any" id="newSiteLat" placeholder="-6.2088"></div>
+                    <div class="form-group"><label>Longitude</label><input type="number" step="any" id="newSiteLng" placeholder="106.8456"></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>Progress (%)</label><input type="number" id="newSiteProgress" placeholder="0" min="0" max="100"></div>
+                    <div class="form-group"><label>Notes</label><input type="text" id="newSiteNotes" placeholder="Status notes..."></div>
+                </div>
+                <div class="click-map-hint">💡 Klik pada peta untuk auto-fill koordinat</div>
+                <div class="setup-note">
+                    <strong>⚠️ Penting:</strong> Data yang ditambahkan di sini hanya tersimpan di browser Anda. Untuk berbagi dengan tim, tambahkan data langsung di Google Sheets, lalu klik "Refresh".
+                </div>
+            </div>
+            <div class="modal-buttons">
+                <button class="modal-btn cancel" onclick="closeAddSiteModal()">Batal</button>
+                <button class="modal-btn confirm" onclick="addNewSite()">➕ Tambah (Local)</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Confirm Modal -->
+    <div class="modal-overlay" id="confirmModal">
+        <div class="modal-content" style="max-width: 380px;">
+            <div class="modal-title" id="modalTitle">Confirm</div>
+            <p style="color: #6c757d; margin-bottom: 16px; font-size: 13px;" id="modalText">Are you sure?</p>
+            <div class="modal-buttons">
+                <button class="modal-btn cancel" onclick="closeConfirmModal()">Batal</button>
+                <button class="modal-btn confirm" onclick="confirmModalAction()">Konfirmasi</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ============ CONFIGURATION ============
+        const EXCHANGE_RATE = 12000;
+        const STORAGE_KEY = 'innoquest_data_v6';
+        const SHEET_URL_KEY = 'innoquest_sheet_url';
+        
+        // Default data (used when no Google Sheet is configured)
+        const DEFAULT_LOCATIONS = [
+            { id: 'core-lab', name: "Core Lab - Kuningan", address: "Jalan Rasuna Said, Jakarta", lat: -6.2297, lng: 106.8355, type: "Core Laboratory", revenue: 900, isActive: true, progress: 100, notes: "Operational" },
+            { id: 'bali-intl', name: "Bali International Hospital", address: "Sanur, Bali", lat: -8.6917, lng: 115.2611, type: "Hospital Partnership", revenue: 900, isActive: true, progress: 100, notes: "Operational" },
+            { id: 'borc', name: "BORC Hospital", address: "Surabaya, East Java", lat: -7.2575, lng: 112.7521, type: "Hospital Partnership", revenue: 120, isActive: true, progress: 100, notes: "Operational" },
+            { id: 'hilda', name: "Hilda Alnaira", address: "Koja, Jakarta Utara", lat: -6.1100, lng: 106.8900, type: "Clinic Partnership", revenue: 250, isActive: true, progress: 100, notes: "Operational" },
+            { id: 'gws', name: "GWS Medika", address: "Blok M, Jakarta Selatan", lat: -6.2436, lng: 106.7981, type: "Clinic Partnership", revenue: 80, isActive: true, progress: 100, notes: "Operational" },
+            { id: 'royal-progress', name: "Royal Progress Hospital", address: "Sunter, Jakarta Utara", lat: -6.1391, lng: 106.8684, type: "Hospital Partnership", revenue: 550, isActive: true, progress: 100, notes: "Operational" },
+            { id: 'heartology', name: "Heartology Hospital", address: "South Jakarta", lat: -6.2350, lng: 106.8200, type: "Hospital Partnership", revenue: 300, isActive: true, progress: 100, notes: "Operational" },
+            { id: 'hasna-cirebon', name: "Hasna Medika Hospital Cirebon", address: "Cirebon, West Java", lat: -6.7063, lng: 108.5570, type: "Pipeline - Hasna Hospital", revenue: 290, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-kuningan', name: "Hasna Medika Hospital Kuningan", address: "Kuningan, West Java", lat: -6.9756, lng: 108.4836, type: "Pipeline - Hasna Hospital", revenue: 290, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-cianjur', name: "Hasna Medika Clinic Cianjur", address: "Cianjur, West Java", lat: -6.8204, lng: 107.1408, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-bandung', name: "Hasna Medika Clinic Bandung", address: "Bandung, West Java", lat: -6.9175, lng: 107.6191, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-indramayu', name: "Hasna Medika Clinic Indramayu", address: "Indramayu, West Java", lat: -6.3276, lng: 108.3222, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-kedawung', name: "Hasna Medika Clinic Kedawung", address: "Kedawung, West Java", lat: -6.7167, lng: 108.4667, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-garut', name: "Hasna Medika Clinic Garut", address: "Garut, West Java", lat: -7.2274, lng: 107.9085, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-malang', name: "Hasna Medika Clinic Malang", address: "Malang, East Java", lat: -7.9797, lng: 112.6304, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-pacce', name: "Hasna Medika Clinic Pacce", address: "Pacce, Malang, East Java", lat: -8.0500, lng: 112.6000, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-serang', name: "Hasna Medika Clinic Serang", address: "Serang, Banten", lat: -6.1149, lng: 106.1502, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-subang', name: "Hasna Medika Clinic Subang", address: "Subang, West Java", lat: -6.5714, lng: 107.7547, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'hasna-karangasem', name: "Hasna Medika Clinic Karangasem", address: "Karangasem, Bali", lat: -8.4500, lng: 115.6000, type: "Pipeline - Hasna Clinic", revenue: 35, isActive: false, progress: 0, notes: "" },
+            { id: 'rmc-makassar', name: "RMC Clinic", address: "Makassar, South Sulawesi", lat: -5.1477, lng: 119.4327, type: "Pipeline - Clinic", revenue: 100, isActive: false, progress: 0, notes: "" },
+            { id: 'aspen-depok', name: "Aspen Hospital", address: "Depok, West Java", lat: -6.4025, lng: 106.7942, type: "Pipeline - Hospital", revenue: 300, isActive: false, progress: 0, notes: "" },
+            { id: 'karya-bantar', name: "Karya Medika - Bantar Gebang", address: "Bantar Gebang, Bekasi", lat: -6.3219, lng: 107.0140, type: "Pipeline - Hospital", revenue: 30, isActive: false, progress: 0, notes: "" },
+            { id: 'karya-tambun', name: "Karya Medika - Tambun", address: "Tambun, Bekasi", lat: -6.2569, lng: 107.0454, type: "Pipeline - Hospital", revenue: null, isActive: false, progress: 0, notes: "" },
+            { id: 'jwcc-asih', name: "JWCC Asih Hospital", address: "Panglima Polim, South Jakarta", lat: -6.2550, lng: 106.7920, type: "Pipeline - Hospital", revenue: null, isActive: false, progress: 0, notes: "" },
+            { id: 'karya-cibitung', name: "Karya Medika - Cibitung", address: "Cibitung, Bekasi", lat: -6.2690, lng: 107.0870, type: "Pipeline - Hospital", revenue: null, isActive: false, progress: 0, notes: "" }
+        ];
+        
+        let allLocations = [];
+        let pendingModalAction = null;
+        let isAddingMode = false;
+        let newSiteStatus = 'active';
+        
+        // ============ DATA LOADING ============
+        async function loadDataFromGoogleSheets() {
+            const sheetUrl = localStorage.getItem(SHEET_URL_KEY);
+            
+            if (!sheetUrl) {
+                updateSyncStatus('offline', 'No Google Sheet configured');
+                loadLocalData();
+                return;
+            }
+            
+            try {
+                updateSyncStatus('offline', 'Fetching data...');
+                const response = await fetch(sheetUrl);
+                if (!response.ok) throw new Error('Failed to fetch');
+                
+                const csvText = await response.text();
+                const data = parseCSV(csvText);
+                
+                if (data.length > 0) {
+                    allLocations = data.map(row => ({
+                        id: row['ID'] || 'site-' + Math.random().toString(36).substr(2, 9),
+                        name: row['Name'] || '',
+                        address: row['Address'] || '',
+                        lat: parseFloat(row['Latitude']) || -6.2,
+                        lng: parseFloat(row['Longitude']) || 106.8,
+                        type: row['Type'] || 'Hospital Partnership',
+                        revenue: row['Revenue'] ? parseInt(row['Revenue']) : null,
+                        isActive: (row['Status'] || '').toLowerCase() === 'active',
+                        progress: parseInt(row['Progress']) || 0,
+                        notes: row['Notes'] || ''
+                    })).filter(loc => loc.name);
+                    
+                    saveLocalData();
+                    updateSyncStatus('connected', `Synced: ${allLocations.length} locations`);
+                    showToast(`✅ Loaded ${allLocations.length} locations from Google Sheets`);
+                } else {
+                    throw new Error('No data found');
+                }
+            } catch (error) {
+                console.error('Error loading from Google Sheets:', error);
+                updateSyncStatus('offline', 'Using local data');
+                loadLocalData();
+                showToast('⚠️ Could not connect to Google Sheets, using local data', 'warning');
+            }
+            
+            hideLoading();
+            rebuildMap();
+        }
+        
+        function parseCSV(csvText) {
+            const lines = csvText.split('\n');
+            if (lines.length < 2) return [];
+            
+            const headers = lines[0].split(',').map(h => h.trim().replace(/"/g, ''));
+            const data = [];
+            
+            for (let i = 1; i < lines.length; i++) {
+                const values = lines[i].split(',').map(v => v.trim().replace(/"/g, ''));
+                if (values.length >= headers.length) {
+                    const row = {};
+                    headers.forEach((h, idx) => row[h] = values[idx]);
+                    data.push(row);
+                }
+            }
+            return data;
+        }
+        
+        function loadLocalData() {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved) {
+                const data = JSON.parse(saved);
+                if (data.locations && data.locations.length > 0) {
+                    allLocations = data.locations;
+                    return;
+                }
+            }
+            allLocations = JSON.parse(JSON.stringify(DEFAULT_LOCATIONS));
+        }
+        
+        function saveLocalData() {
+            const data = { locations: allLocations, lastUpdated: new Date().toISOString() };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+            updateLastUpdated();
+        }
+        
+        function updateSyncStatus(status, text) {
+            const statusEl = document.getElementById('syncStatus');
+            const dotEl = document.getElementById('syncDot');
+            const textEl = document.getElementById('syncText');
+            
+            statusEl.className = `sync-status ${status}`;
+            dotEl.className = `sync-dot ${status}`;
+            textEl.textContent = text;
+        }
+        
+        function hideLoading() {
+            document.getElementById('loadingOverlay').classList.add('hidden');
+        }
+        
+        async function refreshData() {
+            document.getElementById('loadingOverlay').classList.remove('hidden');
+            await loadDataFromGoogleSheets();
+        }
+        
+        // ============ SETUP ============
+        function openSetupModal() {
+            const currentUrl = localStorage.getItem(SHEET_URL_KEY) || '';
+            document.getElementById('sheetUrlInput').value = currentUrl;
+            document.getElementById('currentSheetUrl').textContent = currentUrl || 'Not configured';
+            document.getElementById('setupModal').classList.add('show');
+        }
+        
+        function closeSetupModal() {
+            document.getElementById('setupModal').classList.remove('show');
+        }
+        
+        function saveSheetUrl() {
+            const url = document.getElementById('sheetUrlInput').value.trim();
+            if (url) {
+                localStorage.setItem(SHEET_URL_KEY, url);
+                showToast('✅ Google Sheet URL saved! Refreshing data...');
+                closeSetupModal();
+                refreshData();
+            } else {
+                showToast('❌ Please enter a valid URL', 'error');
+            }
+        }
+        
+        function clearSheetUrl() {
+            localStorage.removeItem(SHEET_URL_KEY);
+            document.getElementById('sheetUrlInput').value = '';
+            document.getElementById('currentSheetUrl').textContent = 'Not configured';
+            allLocations = JSON.parse(JSON.stringify(DEFAULT_LOCATIONS));
+            saveLocalData();
+            updateSyncStatus('offline', 'Using local data');
+            rebuildMap();
+            showToast('🗑️ Google Sheet URL cleared');
+        }
+        
+        // ============ UI HELPERS ============
+        function showToast(msg, type = 'success') {
+            const t = document.getElementById('toast');
+            t.textContent = msg;
+            t.className = `toast show ${type}`;
+            setTimeout(() => t.classList.remove('show'), 3000);
+        }
+        
+        function updateLastUpdated() {
+            const s = localStorage.getItem(STORAGE_KEY);
+            if (s) {
+                const d = JSON.parse(s);
+                if (d.lastUpdated) {
+                    document.getElementById('lastUpdated').textContent = `Updated: ${new Date(d.lastUpdated).toLocaleString('id-ID')}`;
+                }
+            }
+        }
+        
+        function showConfirmModal(title, text, onConfirm) {
+            document.getElementById('modalTitle').textContent = title;
+            document.getElementById('modalText').textContent = text;
+            document.getElementById('confirmModal').classList.add('show');
+            pendingModalAction = onConfirm;
+        }
+        function closeConfirmModal() { document.getElementById('confirmModal').classList.remove('show'); pendingModalAction = null; }
+        function confirmModalAction() { if (pendingModalAction) pendingModalAction(); closeConfirmModal(); }
+        
+        function openAddSiteModal() {
+            document.getElementById('addSiteModal').classList.add('show');
+            isAddingMode = true;
+            ['newSiteName', 'newSiteAddress', 'newSiteRevenue', 'newSiteLat', 'newSiteLng', 'newSiteProgress', 'newSiteNotes'].forEach(id => document.getElementById(id).value = '');
+            selectStatus('active');
+        }
+        function closeAddSiteModal() { document.getElementById('addSiteModal').classList.remove('show'); isAddingMode = false; }
+        
+        function selectStatus(status) {
+            newSiteStatus = status;
+            document.getElementById('statusActive').classList.toggle('selected', status === 'active');
+            document.getElementById('statusPipeline').classList.toggle('selected', status === 'pipeline');
+        }
+        
+        function addNewSite() {
+            const name = document.getElementById('newSiteName').value.trim();
+            const address = document.getElementById('newSiteAddress').value.trim();
+            if (!name || !address) { showToast('❌ Nama dan alamat wajib!', 'error'); return; }
+            
+            const id = 'local-' + Date.now();
+            allLocations.push({
+                id,
+                name,
+                address,
+                lat: parseFloat(document.getElementById('newSiteLat').value) || -6.2,
+                lng: parseFloat(document.getElementById('newSiteLng').value) || 106.8,
+                type: document.getElementById('newSiteType').value,
+                revenue: document.getElementById('newSiteRevenue').value ? parseInt(document.getElementById('newSiteRevenue').value) : null,
+                isActive: newSiteStatus === 'active',
+                progress: parseInt(document.getElementById('newSiteProgress').value) || 0,
+                notes: document.getElementById('newSiteNotes').value || ''
+            });
+            
+            saveLocalData();
+            rebuildMap();
+            closeAddSiteModal();
+            showToast(`✅ ${name} ditambahkan (local only)`);
+            setTimeout(() => flyToLocation(id), 500);
+        }
+        
+        function deleteSite(id) {
+            const loc = allLocations.find(l => l.id === id);
+            if (!loc) return;
+            showConfirmModal('Hapus Site?', `Hapus "${loc.name}"? (Local only)`, () => {
+                allLocations = allLocations.filter(l => l.id !== id);
+                saveLocalData();
+                rebuildMap();
+                showToast(`🗑️ Dihapus (local only)`);
+            });
+        }
+        
+        // ============ FORMATTERS ============
+        function formatIDR(m) { if (!m) return null; return m >= 1000 ? `${(m/1000).toFixed(1)}B` : `${m}M`; }
+        function formatSGD(m) { if (!m) return null; const s = (m*1000000)/EXCHANGE_RATE; return s >= 1000 ? `${(s/1000).toFixed(1)}K` : s.toFixed(0); }
+        function formatFullIDR(m) { return m ? `Rp ${m.toLocaleString()}M` : null; }
+        function formatFullSGD(m) { return m ? `S$ ${((m*1000000)/EXCHANGE_RATE).toLocaleString(undefined, {maximumFractionDigits: 0})}` : null; }
+        function getProgressClass(p) { if (p >= 100) return 'complete'; if (p >= 70) return 'high'; if (p >= 30) return 'medium'; return 'low'; }
+        function getActiveLocations() { return allLocations.filter(l => l.isActive); }
+        function getPipelineLocations() { return allLocations.filter(l => !l.isActive); }
+        
+        function toggleLocationStatus(id) {
+            const loc = allLocations.find(l => l.id === id);
+            if (!loc) return;
+            const newStatus = loc.isActive ? 'Pipeline' : 'Active';
+            showConfirmModal(`Change to ${newStatus}?`, `Move "${loc.name}"? (Local only)`, () => {
+                loc.isActive = !loc.isActive;
+                saveLocalData();
+                rebuildMap();
+                showToast(`✅ Now ${newStatus} (local only)`);
+            });
+        }
+
+        // ============ MAP ============
+        const map = L.map('map').setView([-5.5, 115], 5);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', maxZoom: 19 }).addTo(map);
+        map.on('click', function(e) {
+            if (isAddingMode) {
+                document.getElementById('newSiteLat').value = e.latlng.lat.toFixed(4);
+                document.getElementById('newSiteLng').value = e.latlng.lng.toFixed(4);
+                showToast(`📍 ${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`);
+            }
+        });
+        
+        let markers = {};
+        
+        function createIcon(color, label, isCore) {
+            const size = isCore ? 36 : 28;
+            return L.divIcon({
+                className: 'custom-marker',
+                html: `<div style="background:${color};width:${size}px;height:${size}px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:white;font-weight:bold;font-size:${isCore?'12':'9'}px;box-shadow:0 3px 10px rgba(0,0,0,0.3);border:2px solid white;">${label}</div>`,
+                iconSize: [size, size],
+                iconAnchor: [size/2, size/2],
+                popupAnchor: [0, -size/2]
+            });
+        }
+        
+        function getMarkerColor(loc) {
+            if (!loc.isActive) return "#f39c12";
+            if (loc.type === "Core Laboratory") return "#e74c3c";
+            if (loc.type.includes("Hospital")) return "#3498db";
+            return "#2ecc71";
+        }
+        
+        function createPopupContent(loc) {
+            let rev = loc.revenue ? `<div class="popup-revenue-section"><div class="popup-revenue-title">💰 Revenue/Month</div><div class="popup-revenue-row"><span>🇮🇩 IDR</span><span class="popup-currency-value idr">${formatFullIDR(loc.revenue)}</span></div><div class="popup-revenue-row"><span>🇸🇬 SGD</span><span class="popup-currency-value sgd">${formatFullSGD(loc.revenue)}</span></div></div>` : `<div class="popup-revenue-section" style="text-align:center;color:#95a5a6;font-style:italic;">Revenue pending</div>`;
+            let prog = !loc.isActive ? `<div class="popup-progress-section"><div style="display:flex;justify-content:space-between;margin-bottom:6px;"><span style="font-size:10px;color:#856404;">📊 Progress</span><span style="font-weight:700;">${loc.progress}%</span></div><div style="height:6px;background:#ffeeba;border-radius:3px;overflow:hidden;"><div class="progress-bar ${getProgressClass(loc.progress)}" style="width:${loc.progress}%;height:100%;"></div></div></div>${loc.notes ? `<div class="popup-status-note">📝 ${loc.notes}</div>` : ''}` : '';
+            return `<div class="popup-content"><h3>${loc.name}</h3><div class="location">📍 ${loc.address}</div><span class="popup-badge" style="background:${loc.isActive?'#3498db':'#f39c12'}">${loc.isActive?'Active':'Pipeline'}</span>${rev}${prog}</div>`;
+        }
+        
+        function flyToLocation(id) {
+            const loc = allLocations.find(l => l.id === id);
+            if (loc && markers[id]) {
+                map.flyTo([loc.lat, loc.lng], 12, { duration: 1.5 });
+                setTimeout(() => markers[id].openPopup(), 1600);
+            }
+        }
+        
+        function updateSummaries() {
+            const active = getActiveLocations(), pipeline = getPipelineLocations();
+            
+            document.getElementById('totalCount').textContent = allLocations.length;
+            document.getElementById('activeCount').textContent = active.length;
+            document.getElementById('pipelineCount').textContent = pipeline.length;
+            document.getElementById('activeLegendCount').textContent = active.length;
+            document.getElementById('pipelineLegendCount').textContent = pipeline.length;
+            document.getElementById('pipelineCountBadge').textContent = pipeline.length;
+            document.getElementById('activeRevenueBadge').textContent = active.length;
+            document.getElementById('pipelineRevenueBadge').textContent = pipeline.length;
+            
+            // Active Revenue
+            let totalRev = 0;
+            const revEl = document.getElementById('revenueBreakdown');
+            revEl.innerHTML = '';
+            active.forEach(loc => {
+                if (loc.revenue) totalRev += loc.revenue;
+                revEl.innerHTML += `<div class="revenue-item" onclick="flyToLocation('${loc.id}')"><span class="revenue-item-name">${loc.name}</span><div class="revenue-item-values"><span class="revenue-item-idr">${loc.revenue ? formatFullIDR(loc.revenue) : '-'}</span><span class="revenue-item-sgd">${loc.revenue ? formatFullSGD(loc.revenue) : '-'}</span></div></div>`;
+            });
+            document.getElementById('totalIDR').textContent = `Rp ${totalRev.toLocaleString()}M`;
+            document.getElementById('totalSGD').textContent = `S$ ${((totalRev*1000000)/EXCHANGE_RATE).toLocaleString(undefined, {maximumFractionDigits: 0})}`;
+            
+            // Pipeline Revenue
+            let totalPipelineRev = 0;
+            const pipRevEl = document.getElementById('pipelineRevenueBreakdown');
+            pipRevEl.innerHTML = '';
+            pipeline.forEach(loc => {
+                if (loc.revenue) totalPipelineRev += loc.revenue;
+                pipRevEl.innerHTML += `<div class="revenue-item" onclick="flyToLocation('${loc.id}')"><span class="revenue-item-name">${loc.name}</span><div class="revenue-item-values"><span class="revenue-item-idr pipeline">${loc.revenue ? formatFullIDR(loc.revenue) : '-'}</span><span class="revenue-item-sgd pipeline">${loc.revenue ? formatFullSGD(loc.revenue) : '-'}</span></div></div>`;
+            });
+            document.getElementById('totalPipelineIDR').textContent = `Rp ${totalPipelineRev.toLocaleString()}M`;
+            document.getElementById('totalPipelineSGD').textContent = `S$ ${((totalPipelineRev*1000000)/EXCHANGE_RATE).toLocaleString(undefined, {maximumFractionDigits: 0})}`;
+            
+            // Pipeline Progress
+            let totalPct = 0, complete = 0, inProg = 0, early = 0;
+            const pipEl = document.getElementById('pipelineBreakdown');
+            pipEl.innerHTML = '';
+            pipeline.forEach(loc => {
+                totalPct += loc.progress;
+                if (loc.progress >= 100) complete++;
+                else if (loc.progress >= 30) inProg++;
+                else early++;
+                pipEl.innerHTML += `<div class="pipeline-item" onclick="flyToLocation('${loc.id}')"><div class="pipeline-item-name" title="${loc.name}">${loc.name}</div><div class="pipeline-item-row"><div class="pipeline-item-bar-container"><div class="pipeline-item-bar ${getProgressClass(loc.progress)}" style="width:${loc.progress}%"></div></div><span class="pipeline-item-percent">${loc.progress}%</span></div></div>`;
+            });
+            const avg = pipeline.length > 0 ? Math.round(totalPct / pipeline.length) : 0;
+            const totalProg = pipeline.length > 0 ? Math.round((totalPct / (pipeline.length * 100)) * 100) : 0;
+            document.getElementById('avgPipeline').textContent = `${avg}%`;
+            document.getElementById('totalPipelineProgress').textContent = `${totalProg}%`;
+            document.getElementById('completePipeline').textContent = complete;
+            document.getElementById('progressPipeline').textContent = inProg;
+            document.getElementById('earlyPipeline').textContent = early;
+        }
+        
+        function createLegendItem(loc, index) {
+            const revText = loc.revenue ? `IDR ${formatIDR(loc.revenue)} | SGD ${formatSGD(loc.revenue)}` : 'Pending';
+            let markerClass = 'potential';
+            if (loc.isActive) markerClass = loc.type === "Core Laboratory" ? "core-lab" : loc.type.includes("Hospital") ? "hospital" : "clinic";
+            const label = loc.isActive ? (loc.type === "Core Laboratory" ? "★" : (index + 1).toString()) : `P${index + 1}`;
+            const toggleClass = loc.isActive ? 'to-pipeline' : 'to-active';
+            const toggleText = loc.isActive ? '→P' : '→A';
+            
+            const progSec = !loc.isActive ? `<div class="progress-section"><div class="progress-header"><span class="progress-label">Progress</span><span class="progress-percentage">${loc.progress}%</span></div><div class="progress-bar-container"><div class="progress-bar ${getProgressClass(loc.progress)}" style="width:${loc.progress}%"></div></div><div class="status-note ${!loc.notes?'empty':''}">${loc.notes || 'No notes'}</div></div>` : '';
+            
+            const editCtrl = `<div class="edit-controls" id="edit-${loc.id}"><div class="edit-row"><span class="edit-label">Revenue:</span><input type="number" class="edit-input" id="input-revenue-${loc.id}" value="${loc.revenue || ''}" placeholder="Mio"><span style="font-size:9px;color:#6c757d;">M</span></div>${!loc.isActive ? `<div class="edit-row"><span class="edit-label">Progress:</span><input type="number" class="edit-input" id="input-percent-${loc.id}" min="0" max="100" value="${loc.progress}" style="width:50px;"><span style="font-size:9px;color:#6c757d;">%</span></div><div class="edit-row"><span class="edit-label">Notes:</span><textarea class="edit-textarea" id="input-note-${loc.id}" placeholder="Notes...">${loc.notes || ''}</textarea></div>` : ''}<div class="edit-row" style="justify-content:flex-end;gap:4px;"><button class="edit-btn delete" onclick="deleteSite('${loc.id}')">🗑️</button><button class="edit-btn cancel" onclick="toggleEdit('${loc.id}')">✕</button><button class="edit-btn save" onclick="saveEdit('${loc.id}',${!loc.isActive})">💾</button></div></div>`;
+            
+            return `<div class="legend-item ${loc.isActive?'active':'potential'}-site" id="legend-${loc.id}"><div class="legend-top-row" onclick="flyToLocation('${loc.id}')"><div class="legend-marker ${markerClass}">${label}</div><div class="legend-text"><div class="legend-title">${loc.name}</div><div class="legend-subtitle">${loc.address}</div><div class="legend-revenue">💰 ${revText}/mo</div></div><div class="legend-buttons"><button class="edit-toggle-btn" onclick="event.stopPropagation();toggleEdit('${loc.id}')">✏️</button><button class="status-toggle-btn ${toggleClass}" onclick="event.stopPropagation();toggleLocationStatus('${loc.id}')">${toggleText}</button></div></div>${progSec}${editCtrl}</div>`;
+        }
+        
+        function toggleEdit(id) {
+            const el = document.getElementById(`edit-${id}`);
+            if (el) el.classList.toggle('show');
+        }
+        
+        function saveEdit(id, isPipeline) {
+            const loc = allLocations.find(l => l.id === id);
+            if (!loc) return;
+            
+            loc.revenue = document.getElementById(`input-revenue-${id}`).value ? parseInt(document.getElementById(`input-revenue-${id}`).value) : null;
+            
+            if (isPipeline) {
+                loc.progress = Math.max(0, Math.min(100, parseInt(document.getElementById(`input-percent-${id}`).value) || 0));
+                loc.notes = document.getElementById(`input-note-${id}`).value.trim();
+            }
+            
+            if (markers[id]) markers[id].setPopupContent(createPopupContent(loc));
+            saveLocalData();
+            toggleEdit(id);
+            rebuildLegends();
+            showToast('✅ Saved (local only)');
+        }
+        
+        function rebuildLegends() {
+            const active = getActiveLocations(), pipeline = getPipelineLocations();
+            document.getElementById('active-legend').innerHTML = '';
+            document.getElementById('pipeline-legend').innerHTML = '';
+            active.forEach((loc, i) => document.getElementById('active-legend').innerHTML += createLegendItem(loc, i));
+            pipeline.forEach((loc, i) => document.getElementById('pipeline-legend').innerHTML += createLegendItem(loc, i));
+            updateSummaries();
+        }
+        
+        function rebuildMap() {
+            Object.values(markers).forEach(m => map.removeLayer(m));
+            markers = {};
+            const active = getActiveLocations(), pipeline = getPipelineLocations();
+            allLocations.forEach(loc => {
+                const color = getMarkerColor(loc);
+                const isCore = loc.type === "Core Laboratory";
+                const label = loc.isActive ? (isCore ? "★" : (active.indexOf(loc) + 1).toString()) : `P${pipeline.indexOf(loc) + 1}`;
+                const marker = L.marker([loc.lat, loc.lng], { icon: createIcon(color, label, isCore) }).addTo(map);
+                marker.bindPopup(createPopupContent(loc), { maxWidth: 280 });
+                markers[loc.id] = marker;
+            });
+            rebuildLegends();
+        }
+        
+        function showAll() { Object.values(markers).forEach(m => m.addTo(map)); map.flyTo([-5.5, 115], 5, { duration: 1 }); }
+        function showActive() { allLocations.forEach(loc => { if (markers[loc.id]) { if (loc.isActive) markers[loc.id].addTo(map); else map.removeLayer(markers[loc.id]); }}); map.flyTo([-6.5, 112], 6, { duration: 1 }); }
+        function showPotential() { allLocations.forEach(loc => { if (markers[loc.id]) { if (!loc.isActive) markers[loc.id].addTo(map); else map.removeLayer(markers[loc.id]); }}); map.flyTo([-6.5, 110], 6, { duration: 1 }); }
+        
+        // ============ INIT ============
+        loadDataFromGoogleSheets();
+    </script>
+</body>
+</html>
